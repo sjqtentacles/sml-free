@@ -1,9 +1,34 @@
 (* free.sml - a free monad over a key/value + console instruction functor.
 
-   `bind` is defined once in terms of the functor's `fmapI`; the DSL smart
+   `FreeFn` defines `bind` once in terms of the instruction functor's `map`, for
+   any instruction set; `Free` applies it to the key/value DSL. The DSL smart
    constructors `liftF` a single instruction; and each interpreter is a
    structural recursion over the `Pure`/`Free` tree. The pure and logging
    interpreters run *the same program value* with different effects. *)
+
+functor FreeFn (F : INSTR_FUNCTOR) :> FREE_MONAD where type 'a F.t = 'a F.t =
+struct
+  structure F = F
+
+  datatype 'a free = Pure of 'a | Free of ('a free) F.t
+
+  fun pure a = Pure a
+
+  fun bind (Pure a) k = k a
+    | bind (Free node) k = Free (F.map (fn m => bind m k) node)
+
+  infix 1 >>= >>
+  fun m >>= k = bind m k
+  fun a >> b = bind a (fn _ => b)
+
+  fun map f m = bind m (fn x => Pure (f x))
+
+  (* lift a single instruction into a one-step program *)
+  fun liftF node = Free (F.map Pure node)
+
+  fun seq [] = Pure []
+    | seq (m :: ms) = bind m (fn x => bind (seq ms) (fn xs => Pure (x :: xs)))
+end
 
 structure Free :> FREE =
 struct
@@ -21,24 +46,8 @@ struct
     | fmapI f (Log (m, n)) = Log (m, f n)
 
   (* ---- free monad ---- *)
-  datatype 'a free = Pure of 'a | Free of ('a free) instr
-
-  fun pure a = Pure a
-
-  fun bind (Pure a) k = k a
-    | bind (Free node) k = Free (fmapI (fn m => bind m k) node)
-
-  infix 1 >>= >>
-  fun m >>= k = bind m k
-  fun a >> b = bind a (fn _ => b)
-
-  fun map f m = bind m (fn x => Pure (f x))
-
-  (* lift a single instruction into a one-step program *)
-  fun liftF node = Free (fmapI Pure node)
-
-  fun seq [] = Pure []
-    | seq (m :: ms) = bind m (fn x => bind (seq ms) (fn xs => Pure (x :: xs)))
+  structure M = FreeFn (struct type 'a t = 'a instr val map = fmapI end)
+  open M
 
   (* ---- DSL smart constructors ---- *)
   fun getKV k = liftF (GetKV (k, fn s => s))

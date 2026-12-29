@@ -2,6 +2,33 @@
    logging (transcript) interpreters, plus the three monad laws verified by
    interpreting both sides of each law. Reference values computed by hand. *)
 
+(* A second DSL, sharing nothing with the key/value one but FreeFn. *)
+structure Teletype =
+struct
+  datatype 'next instr =
+      ReadLine of string -> 'next
+    | WriteLine of string * 'next
+
+  structure M = FreeFn (struct
+    type 'a t = 'a instr
+    fun map f (ReadLine g) = ReadLine (fn s => f (g s))
+      | map f (WriteLine (s, n)) = WriteLine (s, f n)
+  end)
+  open M
+
+  val readLine = liftF (ReadLine (fn s => s))
+  fun writeLine s = liftF (WriteLine (s, ()))
+
+  (* interpret over a list of input lines; "" once they run out *)
+  fun runLines input prog =
+    let
+      fun go _ out (Pure a) = (a, List.rev out)
+        | go [] out (Free (ReadLine g)) = go [] out (g "")
+        | go (l :: ls) out (Free (ReadLine g)) = go ls out (g l)
+        | go ls out (Free (WriteLine (s, n))) = go ls (s :: out) n
+    in go input [] prog end
+end
+
 structure Tests =
 struct
   open Harness
@@ -127,6 +154,23 @@ struct
 
       (* concrete expected value for one associativity side, to pin it down *)
       val () = checkInt "assoc concrete result (size \"11\")" (2, pureRes fixture lhs)
+
+      (* ------------------- FreeFn: another instruction set ------------------- *)
+      val () = section "FreeFn (teletype DSL)"
+      local
+        open Teletype
+        val chat =
+          writeLine "name?" >> (readLine >>= (fn nm =>
+          writeLine ("hello " ^ nm) >> pure (String.size nm)))
+      in
+        val (chatResult, chatOutput) = runLines ["Ada"] chat
+        val (pairResult, _) = runLines ["a", "b"] (seq [readLine, readLine, readLine])
+        val (mapped, _) = runLines ["abc"] (map String.size readLine)
+      end
+      val () = checkInt "teletype result" (3, chatResult)
+      val () = checkStringList "teletype output" (["name?", "hello Ada"], chatOutput)
+      val () = checkStringList "teletype seq" (["a", "b", ""], pairResult)
+      val () = checkInt "teletype map" (3, mapped)
     in
       Harness.run ()
     end
