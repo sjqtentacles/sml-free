@@ -2,8 +2,8 @@
 
 [![CI](https://github.com/sjqtentacles/sml-free/actions/workflows/ci.yml/badge.svg)](https://github.com/sjqtentacles/sml-free/actions/workflows/ci.yml)
 
-A **free monad** over a concrete instruction functor, with multiple
-interpreters, in pure Standard ML — build a program as inert data, then run the
+A **free monad** over any instruction functor (`FreeFn`), with a key/value DSL
+and two interpreters for it, in pure Standard ML — build a program as inert data, then run the
 *same* program through a pure state interpreter or a logging interpreter.
 
 No dependencies, no FFI, no threads, no clock, no randomness: the same inputs
@@ -32,26 +32,52 @@ datatype 'next instr =
 
 ### The functor's `fmap` is supplied by hand
 
-Standard ML has no higher-kinded types, so we cannot write `instance Functor f`
-and have `bind` work for an abstract `f`. Instead the functor's map is an
-ordinary function, `fmapI`, and `bind` is written once in terms of it:
+Standard ML has no type classes, so the functor's map is an ordinary function,
+`fmapI`, passed explicitly:
 
 ```sml
 fun fmapI g (GetKV (k, c))    = GetKV (k, fn s => g (c s))
   | fmapI g (PutKV (k, v, n)) = PutKV (k, v, g n)
   | fmapI g (DelKV (k, n))    = DelKV (k, g n)
   | fmapI g (Log (m, n))      = Log (m, g n)
-
-fun bind (Pure a)    k = k a
-  | bind (Free node) k = Free (fmapI (fn m => bind m k) node)
 ```
 
-A new DSL is just a new datatype plus its `fmapI`; everything else
-(`pure`/`bind`/`liftF`/`seq`) is reusable.
+The ML functor `FreeFn` takes an instruction type with its map and defines
+`bind` once in terms of it:
+
+```sml
+fun bind (Pure a)    k = k a
+  | bind (Free node) k = Free (F.map (fn m => bind m k) node)
+```
+
+`Free` is `FreeFn` applied to the key/value DSL. A new DSL is just a new
+datatype plus its map; everything else (`pure`/`bind`/`liftF`/`seq`) comes from
+`FreeFn`:
+
+```sml
+datatype 'next tty = ReadLine of string -> 'next | WriteLine of string * 'next
+
+structure Tty = FreeFn (struct
+  type 'a t = 'a tty
+  fun map f (ReadLine g)       = ReadLine (fn s => f (g s))
+    | map f (WriteLine (s, n)) = WriteLine (s, f n)
+end)
+
+val greet = Tty.bind (Tty.liftF (ReadLine (fn s => s)))
+                     (fn nm => Tty.liftF (WriteLine ("hello " ^ nm, ())))
+```
 
 ## API
 
 ```sml
+signature INSTR_FUNCTOR = sig
+  type 'next t
+  val map : ('a -> 'b) -> 'a t -> 'b t
+end
+
+(* FREE_MONAD: the types and pure/bind/>>=/>>/map/liftF/seq below, over F.t *)
+functor FreeFn (F : INSTR_FUNCTOR) : FREE_MONAD where type 'a F.t = 'a F.t
+
 structure Free : sig
   datatype 'next instr =
       GetKV of string * (string -> 'next)
@@ -166,27 +192,27 @@ sml.pkg                                    smlpkg manifest
 Makefile                                   MLton + Poly/ML targets
 .github/workflows/ci.yml                   CI: MLton + Poly/ML
 lib/github.com/sjqtentacles/sml-free/
-  free.sig     FREE signature
-  free.sml     free monad + KV DSL + interpreters
+  free.sig     INSTR_FUNCTOR, FREE_MONAD and FREE signatures
+  free.sml     FreeFn + Free: KV DSL + interpreters
   sources.mlb  ordered source list
   free.mlb     public basis
 examples/
   demo.sml     one program, two interpreters
 test/
   harness.sml  shared assertion harness
-  test.sml     DSL + interpreter + monad-law vectors (38 checks)
+  test.sml     DSL + interpreter + monad-law vectors (42 checks)
   entry.sml / main.sml
 tools/polybuild  Poly/ML build wrapper
 ```
 
 ## Tests
 
-38 deterministic checks: the key/value DSL run through `runPure` (result +
+42 deterministic checks: the key/value DSL run through `runPure` (result +
 final store) and `runLog` (operation transcript), `getKV`/`putKV`/`delKV`/`log`
-and `map`/`>>`/`seq`/`liftF` behaviour, the explicit functor map `fmapI`, and
-the three monad laws (left identity, right identity, associativity) each
-verified by interpreting both sides of the equation. Run `make all-tests` to
-verify identical output under both compilers.
+and `map`/`>>`/`seq`/`liftF` behaviour, the explicit functor map `fmapI`, a
+second DSL built with `FreeFn`, and the three monad laws (left identity, right
+identity, associativity) each verified by interpreting both sides of the
+equation. Run `make all-tests` to verify identical output under both compilers.
 
 ## License
 

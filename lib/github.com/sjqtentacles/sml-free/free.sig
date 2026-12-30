@@ -9,10 +9,12 @@
    you like — the same program can be run by a pure state interpreter, a
    logging interpreter, and so on.
 
-   Standard ML has no higher-kinded types, so we cannot abstract over an
-   arbitrary `Functor f`; the functor's `fmap` is supplied explicitly (`fmapI`)
-   and `bind` is written in terms of it. Here `f` is a small key/value + console
-   DSL:
+   Standard ML has no type classes, so the instruction functor is passed
+   explicitly: `FreeFn` takes a structure holding the instruction type and its
+   map (`INSTR_FUNCTOR`) and returns the free monad over it (`FREE_MONAD`).
+
+   `Free : FREE` is that monad for a small key/value + console DSL, with
+   interpreters:
 
      GetKV (k, g)    read key k, continue with its value
      PutKV (k, v, n) set k := v, then n
@@ -20,6 +22,28 @@
      Log   (m, n)    emit a console line m, then n
 
    Pure and deterministic: identical results under MLton and Poly/ML. *)
+
+(* An instruction set: 'next is the type of the rest of the program. *)
+signature INSTR_FUNCTOR =
+sig
+  type 'next t
+  val map : ('a -> 'b) -> 'a t -> 'b t
+end
+
+(* The free monad over an instruction set F; the result of FreeFn (F). *)
+signature FREE_MONAD =
+sig
+  structure F : INSTR_FUNCTOR
+  datatype 'a free = Pure of 'a | Free of ('a free) F.t
+
+  val pure  : 'a -> 'a free
+  val bind  : 'a free -> ('a -> 'b free) -> 'b free
+  val >>=   : 'a free * ('a -> 'b free) -> 'b free
+  val >>    : 'a free * 'b free -> 'b free            (* sequence, discard left *)
+  val map   : ('a -> 'b) -> 'a free -> 'b free
+  val liftF : 'a F.t -> 'a free
+  val seq   : 'a free list -> 'a list free
+end
 
 signature FREE =
 sig
